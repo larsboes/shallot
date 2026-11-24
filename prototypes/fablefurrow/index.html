@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Fablefurrow shared harvest</title>
+        <style>
+            body { background: #f8f3e4; color: #263628; font: 1rem/1.5 system-ui, sans-serif; }
+            main { max-width: 30rem; margin: 12vh auto 0; padding: 1rem; }
+            h1 { font-family: Georgia, serif; }
+            button { font: inherit; padding: .45em .8em; }
+            input { box-sizing: border-box; display: block; width: 100%; font: inherit; }
+            section { background: #eeead6; border-radius: .6rem; margin-top: 1rem; padding: 1rem; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>Fablefurrow</h1>
+            <p id="status" role="status">Create a room and share its invite link.</p>
+            <button id="create" type="button">Create room</button>
+            <section id="field" hidden>
+                <label for="invite">Invite link</label>
+                <input id="invite" readonly />
+                <p id="plot"></p>
+                <p>Your crops: <output id="inventory">0</output></p>
+                <button id="harvest" type="button" disabled>Harvest</button>
+            </section>
+        </main>
+        <script type="module" src="./browser.ts"></script>
+    </body>
+</html>
