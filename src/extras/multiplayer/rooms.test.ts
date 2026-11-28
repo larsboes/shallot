@@ -5,6 +5,7 @@ import { Replicate, ReplicationReceiver, WebSocketConnection } from ".";
 import { serveRooms } from "./bun";
 import { client, type Game } from "./game";
 import type { Connection } from "./link";
+import { ROOM_CODE_CLAIM_MS } from "./room-host";
 
 const RoomValue = component("RoomValue", { value: u32 });
 
@@ -189,6 +190,103 @@ test("room sockets isolate Worlds and discovery follows public seats only", asyn
             world.dispose();
         }
     }
+});
+
+function limitedHost(options: { maxRooms: number; reservationNow?: () => number }) {
+    const joined: World[] = [];
+    const host = serveRooms(
+        {
+            plugins: [],
+            schema: [],
+            maxClients: 2,
+            rules: () => [],
+            onJoin: (world) => joined.push(world),
+            validateIntent: () => false,
+            applyIntent() {},
+        },
+        { hostname: "127.0.0.1", port: 0, ...options },
+    );
+    return { ...host, joined };
+}
+
+test("the room cap counts open rooms and reservations but allows joins and claims", async () => {
+    const host = limitedHost({ maxRooms: 2 });
+    try {
+        roomSocket(host.port, "joinOrCreate");
+        await until(() => host.joined.length === 1);
+        const reservation = await reserve(host.port);
+        const refused = await requestCode(host.port);
+        expect(refused.status).toBe(503);
+        expect(await refused.text()).toBe("Room limit reached");
+
+        roomSocket(host.port, "joinOrCreate");
+        await until(() => host.joined.length === 2);
+        expect(host.joined[1]).toBe(host.joined[0]);
+        const close = await roomSocket(host.port, "joinOrCreate").closed;
+        expect(close.code).toBe(1013);
+        expect(close.reason).toBe("Room limit reached");
+
+        roomSocket(host.port, reservation.join);
+        await until(() => host.joined.length === 3);
+        expect(host.joined[2]).not.toBe(host.joined[0]);
+        roomSocket(host.port, `join&code=${reservation.code}`);
+        await until(() => host.joined.length === 4);
+        expect(host.joined[3]).toBe(host.joined[2]);
+        expect((await requestCode(host.port)).status).toBe(503);
+    } finally {
+        host.stop();
+    }
+});
+
+test("closing the last seat frees room capacity", async () => {
+    const host = limitedHost({ maxRooms: 1 });
+    try {
+        const first = roomSocket(host.port, (await reserve(host.port)).join);
+        await until(() => host.joined.length === 1);
+        expect((await requestCode(host.port)).status).toBe(503);
+        const retired = Promise.withResolvers<void>();
+        host.joined[0]!.onDispose(retired.resolve);
+        first.socket.close();
+        await retired.promise;
+        await reserve(host.port);
+    } finally {
+        host.stop();
+    }
+});
+
+test.each(["POST /rooms", "joinOrCreate"] as const)(
+    "reservation expiry frees room capacity for %s",
+    async (request) => {
+        let now = 0;
+        const host = limitedHost({ maxRooms: 1, reservationNow: () => now });
+        try {
+            await reserve(host.port);
+            expect((await requestCode(host.port)).status).toBe(503);
+            expect((await roomSocket(host.port, "joinOrCreate").closed).code).toBe(1013);
+            now = ROOM_CODE_CLAIM_MS;
+            if (request === "POST /rooms") {
+                await reserve(host.port);
+            } else {
+                roomSocket(host.port, "joinOrCreate");
+                await until(() => host.joined.length === 1);
+            }
+        } finally {
+            host.stop();
+        }
+    },
+);
+
+test.each([
+    ["zero", 0],
+    ["negative values", -1],
+    ["fractional values", 1.5],
+    ["NaN", NaN],
+    ["infinity", Infinity],
+    ["unsafe integers", Number.MAX_SAFE_INTEGER + 1],
+] as const)("maxRooms rejects %s at startup", (_name, maxRooms) => {
+    expect(() => limitedHost({ maxRooms }).stop()).toThrow(
+        "maxRooms must be a positive safe integer",
+    );
 });
 
 test("private code reservations are bounded host-wide and claim or expiry frees a slot", async () => {

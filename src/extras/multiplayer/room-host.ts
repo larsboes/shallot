@@ -103,6 +103,7 @@ const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const ROOM_CODE_CLAIM_MS = 60_000;
 const CREATOR_HOLD_MS = 30_000;
 const MAX_UNCLAIMED_CODES = 128;
+const ROOM_LIMIT_REACHED = "Room limit reached";
 // Colyseus defaults to a 15 s seat reservation. Bound the time a stalled auth can hold capacity.
 const AUTH_TIMEOUT_MS = 15_000;
 const utf8 = new TextEncoder();
@@ -121,6 +122,7 @@ export function roomHost<
 >(
     game: Game,
     options: {
+        maxRooms?: number;
         reservationNow?: () => number;
         reconnectNow?: () => number;
         botFaults?: LinkFaults;
@@ -131,6 +133,9 @@ export function roomHost<
 ) {
     if (!Number.isSafeInteger(game.maxClients) || game.maxClients < 1)
         throw new Error("maxClients must be a positive integer");
+    const { maxRooms } = options;
+    if (maxRooms !== undefined && (!Number.isSafeInteger(maxRooms) || maxRooms < 1))
+        throw new Error("maxRooms must be a positive safe integer");
     const reconnectMs = game.reconnectMs ?? 0;
     if (!Number.isFinite(reconnectMs) || reconnectMs < 0)
         throw new Error("reconnectMs must be finite and nonnegative");
@@ -164,6 +169,10 @@ export function roomHost<
             if (issuedAt + ROOM_CODE_CLAIM_MS > now) break;
             unclaimed.delete(code);
         }
+    }
+
+    function atRoomLimit() {
+        return maxRooms !== undefined && rooms.size + unclaimed.size >= maxRooms;
     }
 
     function issueCode(): string {
@@ -578,6 +587,11 @@ export function roomHost<
             for (const room of rooms.values()) {
                 if (!room.private && count(room) < game.maxClients) return room;
             }
+            if (maxRooms !== undefined) expireCodes(reservationNow());
+            if (atRoomLimit()) {
+                connection.close(1013, ROOM_LIMIT_REACHED);
+                return null;
+            }
             return createRoom(issueCode(), false);
         }
         if (intent === "join" && code) {
@@ -620,6 +634,7 @@ export function roomHost<
         if (stopped) return;
         const time = reservationNow();
         expireCodes(time);
+        if (atRoomLimit()) return ROOM_LIMIT_REACHED;
         if (unclaimed.size >= MAX_UNCLAIMED_CODES) return;
         const code = issueCode();
         const creator = crypto.randomUUID();

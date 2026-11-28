@@ -157,7 +157,9 @@ function startClock(tick: () => void) {
  * releases the timer, sockets, signal listener and World. The caller chooses address and hosting. */
 export async function serveGame(
     game: Game,
-    options: Omit<RoomHostOptions, "reservationNow"> & { recording?: RecordingOptions },
+    options: Omit<RoomHostOptions, "maxRooms" | "reservationNow"> & {
+        recording?: RecordingOptions;
+    },
 ) {
     const recorder = options.recording && new SessionRecorder(game, "server", options.recording);
     const app = await createServerApp(game, recorder);
@@ -183,9 +185,12 @@ export async function serveGame(
  * Crockford Base32 characters (no I, L, O or U). Codes are unique among live
  * rooms and may be randomly issued again after retirement. The host holds at
  * most 128 unclaimed codes to allow concurrent invitations without unbounded
- * idle records. At capacity, POST returns 503 with Retry-After: 60 (seconds).
- * Claim or expiry frees a slot; expired codes are pruned on admission requests,
- * not on the game clock.
+ * idle records. At that reservation limit, POST returns 503 with Retry-After: 60 (seconds).
+ * Claim or expiry frees an unclaimed code slot; expired codes are pruned on admission
+ * requests, not on the game clock. `maxRooms` caps rooms plus unclaimed codes. At
+ * that limit, POST returns 503 and a socket that needs a new slot closes with 1013,
+ * both with the reason "Room limit reached". Joining an existing room with a free
+ * seat or claiming a reserved code needs no new slot.
  * A socket cannot create a private room with a client-supplied code.
  * `?intent=joinOrCreate` fills an available public room before making another.
  * Refusals send no game image: 1013 means full, 1008 means unknown/expired code
@@ -209,6 +214,8 @@ export function serveRooms(game: Game, options: RoomHostOptions) {
 interface RoomHostOptions {
     hostname?: string;
     port: number;
+    /** Positive safe integer limiting open rooms plus unclaimed reservations. Omit for no combined limit. */
+    maxRooms?: number;
     /** Allowed browser origin for GET and POST /rooms. Omit for same-origin access. */
     roomsOrigin?: string;
     /** Handles HTTP requests outside /rooms that do not upgrade to WebSocket. */
@@ -256,6 +263,8 @@ function hostRooms(
             }
             if (request.method !== "POST") return;
             const reservation = host.reserve();
+            if (typeof reservation === "string")
+                return new Response(reservation, { status: 503, headers });
             if (reservation) return Response.json(reservation, { status: 201, headers });
             headers.set("Retry-After", String(ROOM_CODE_CLAIM_MS / 1000));
             return new Response(null, { status: 503, headers });

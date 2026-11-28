@@ -734,7 +734,10 @@ function localHost(game: Game, options: LocalOptions, pinned?: App) {
     }
     return {
         join,
-        create: host.reserve,
+        create() {
+            const reservation = host.reserve();
+            return typeof reservation === "string" ? undefined : reservation;
+        },
         list: host.list,
         faults: options.faults,
         pump(delta: number) {

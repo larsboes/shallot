@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### changes
+
+- added an optional `maxRooms` cap on open rooms and unclaimed reservations in `serveRooms`
+
 ## 0.11.0-next.1
 
 ### highlights
