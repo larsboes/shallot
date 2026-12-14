@@ -21,8 +21,12 @@ import {
     meshIdOf,
 } from "../../core/mesh";
 import {
+    BASE_COLOR_FORMAT,
+    BaseColorPrepass,
     Camera,
     DEPTH_FORMAT,
+    ENTITY_FORMAT,
+    EntityPrepass,
     Frame,
     fullscreenVertex,
     NORMAL_FORMAT,
@@ -48,6 +52,7 @@ import {
     fragCoord,
     fragWorld,
     lightingSlot,
+    litBaseColor,
     litNormal,
     litRecorded,
     pointScale,
@@ -55,7 +60,7 @@ import {
     prepassDepthSlot,
     prepassNormalRead,
     prepassNormalSlot,
-    recordLitNormal,
+    recordLit,
     sunVisibility,
 } from "./engine";
 import { foggedColor, fogSlot, fogSource, unfoggedColor } from "./fog";
@@ -204,8 +209,8 @@ export interface CompiledMaterial {
     // clipped surfaces use the main stream for their authored cutoff. The lane matches the camera's MSAA count.
     prepass: TgpuRenderPipeline<any> | null;
     prepassSingle: TgpuRenderPipeline<any> | null;
-    normal: TgpuRenderPipeline<any> | null;
-    normalSingle: TgpuRenderPipeline<any> | null;
+    /** Prepass variants writing color outputs, indexed by {@link prepassOutputs}; created on request. */
+    outputs: (TgpuRenderPipeline<any> | undefined)[];
     // the point/cascade shadow-atlas pipelines. `null` when the type opts out of that shadow route.
     point: TgpuRenderPipeline<any> | null;
     cascade: TgpuRenderPipeline<any> | null;
@@ -877,15 +882,69 @@ const prepassNormalColor = tgpu.fn(
     return d.vec4f(std.add(std.mul(normal, 0.5), d.vec3f(0.5)), 1);
 });
 
-/** The material fragment in a depth pass: `clip` discards below the cutoff, `normals` writes
- * {@link prepassNormalColor}. */
+// The base color the fragment's last lit or applyPbrLighting call received, else its returned color.
+const prepassBaseColor = tgpu.fn(
+    [d.vec4f],
+    d.vec4f,
+)((color) => {
+    "use gpu";
+    let baseColor = d.vec3f(color.rgb);
+    if (litRecorded.$) baseColor = d.vec3f(litBaseColor.$);
+    return d.vec4f(baseColor, 1);
+});
+
+/** Prepass color-output bits, in their target order; {@link prepassOutputs} indexes the variants. */
+const PrepassOutput = { Normal: 1, BaseColor: 2, Entity: 4 } as const;
+const SINGLE_SAMPLED = 8;
+
+/** The index of a prepass variant writing the requested outputs at the given sample count. */
+function prepassOutputs(
+    single: boolean,
+    normals: boolean,
+    baseColor: boolean,
+    entities: boolean,
+): number {
+    return (
+        (single ? SINGLE_SAMPLED : 0) |
+        (normals ? PrepassOutput.Normal : 0) |
+        (baseColor ? PrepassOutput.BaseColor : 0) |
+        (entities ? PrepassOutput.Entity : 0)
+    );
+}
+
+// Each requested output at the next location; TypeGPU's fragment outputs are four-component, and
+// ENTITY_FORMAT keeps the first.
+function prepassOutputFields(outputs: number) {
+    const fields: Record<string, d.Decorated<d.Vec4f | d.Vec4u, [d.Location]>> = {};
+    let location = 0;
+    if (outputs & PrepassOutput.Normal) fields.color = d.location(location++, d.vec4f);
+    if (outputs & PrepassOutput.BaseColor) fields.baseColor = d.location(location++, d.vec4f);
+    if (outputs & PrepassOutput.Entity) fields.entity = d.location(location++, d.vec4u);
+    return fields;
+}
+
+function prepassOutputTargets(outputs: number) {
+    const targets: Record<string, GPUColorTargetState> = {};
+    if (outputs & PrepassOutput.Normal) targets.color = { format: NORMAL_FORMAT };
+    if (outputs & PrepassOutput.BaseColor) targets.baseColor = { format: BASE_COLOR_FORMAT };
+    if (outputs & PrepassOutput.Entity) targets.entity = { format: ENTITY_FORMAT };
+    return targets;
+}
+
+/** The material fragment in a depth pass: `clip` discards below the cutoff, and `outputs`
+ * ({@link PrepassOutput} bits) writes {@link prepassNormalColor}, {@link prepassBaseColor} and the drawn
+ * eid, each present one at the next location. */
 function clipFs(
     surface: AnyMaterialType,
-    normals = false,
+    outputs = 0,
     clip = true,
     cullMode: number = CullModeCode.Back,
     mask = 0,
 ) {
+    const normals = (outputs & PrepassOutput.Normal) !== 0;
+    const baseColor = (outputs & PrepassOutput.BaseColor) !== 0;
+    const entities = (outputs & PrepassOutput.Entity) !== 0;
+    const writes = outputs !== 0;
     const readsFacing = cullMode === CullModeCode.None;
     const facing = cullMode === CullModeCode.Back;
     const present = streamFields(surface, mask);
@@ -912,44 +971,50 @@ function clipFs(
         ...facingInput(cullMode),
         ...located,
     };
-    return tgpu
-        .fragmentFn({
-            in: entryIn,
-            out: normals ? colorOutput : d.Void,
-        })((input: any) => {
-            "use gpu";
-            const ctx = Ctx();
-            ctx.rawWorldNormal = d.vec3f(input.worldNormal);
-            ctx.eid = input.eid;
-            ctx.row = input.eid === 0xffffffff ? input.row : d.u32(0xffffffff);
-            ctx.instanceRow = input.eid === 0xffffffff ? d.u32(0xffffffff) : input.row;
-            ctx.world = d.vec3f(input.world);
-            ctx.worldNormal = std.normalize(input.worldNormal);
-            ctx.uv = needUv ? d.vec2f((input as any).uv) : d.vec2f(0);
-            ctx.localPos = needLocalPos ? d.vec3f((input as any).localPos) : d.vec3f(0);
-            ctx.material = materialRow(input.material);
-            ctx.alphaMode = d.u32(0);
-            ctx.alphaCutoff = input.alphaCutoff;
-            ctx.frontFacing = logicalFrontFacing(
-                readsFacing ? input.frontFacing : facing,
-                input.material,
-            );
-            ctx.fragCoord = d.vec4f(input.pos);
-            ctx.prepass = true;
-            for (const i of tgpu.unroll(std.range(keys.length))) {
-                (ctx as any)[keys[i]] = (schemas[i] as any)((input as any)[slots[i]]);
-            }
-            ctx.uv1 = present.uv1 ? d.vec2f(input.uv1) : d.vec2f(ctx.uv);
-            ctx.color = present.color ? d.vec4f(input.color) : d.vec4f(1);
-            ctx.tangent = present.tangent ? d.vec4f(input.tangent) : d.vec4f(0);
-            const color = fragment(ctx);
-            const cutoff = input.alphaCutoff;
-            if (clip) {
-                if (color.a < cutoff) std.discard();
-            }
-            if (normals) return { color: prepassNormalColor(input.worldNormal) } as never;
-        })
-        .$name(`${surface.name}ClipFs`);
+    const shell = tgpu.fragmentFn({
+        in: entryIn,
+        out: writes ? prepassOutputFields(outputs) : d.Void,
+    });
+    const Out = shell.returnType as d.WgslStruct;
+    return shell((input: any) => {
+        "use gpu";
+        const ctx = Ctx();
+        ctx.rawWorldNormal = d.vec3f(input.worldNormal);
+        ctx.eid = input.eid;
+        ctx.row = input.eid === 0xffffffff ? input.row : d.u32(0xffffffff);
+        ctx.instanceRow = input.eid === 0xffffffff ? d.u32(0xffffffff) : input.row;
+        ctx.world = d.vec3f(input.world);
+        ctx.worldNormal = std.normalize(input.worldNormal);
+        ctx.uv = needUv ? d.vec2f((input as any).uv) : d.vec2f(0);
+        ctx.localPos = needLocalPos ? d.vec3f((input as any).localPos) : d.vec3f(0);
+        ctx.material = materialRow(input.material);
+        ctx.alphaMode = d.u32(0);
+        ctx.alphaCutoff = input.alphaCutoff;
+        ctx.frontFacing = logicalFrontFacing(
+            readsFacing ? input.frontFacing : facing,
+            input.material,
+        );
+        ctx.fragCoord = d.vec4f(input.pos);
+        ctx.prepass = true;
+        for (const i of tgpu.unroll(std.range(keys.length))) {
+            (ctx as any)[keys[i]] = (schemas[i] as any)((input as any)[slots[i]]);
+        }
+        ctx.uv1 = present.uv1 ? d.vec2f(input.uv1) : d.vec2f(ctx.uv);
+        ctx.color = present.color ? d.vec4f(input.color) : d.vec4f(1);
+        ctx.tangent = present.tangent ? d.vec4f(input.tangent) : d.vec4f(0);
+        const color = fragment(ctx);
+        const cutoff = input.alphaCutoff;
+        if (clip) {
+            if (color.a < cutoff) std.discard();
+        }
+        if (writes) {
+            const out = Out() as any;
+            if (normals) out.color = prepassNormalColor(input.worldNormal);
+            if (baseColor) out.baseColor = prepassBaseColor(color);
+            if (entities) out.entity = d.vec4u(input.eid, 0, 0, 0);
+            return out as never;
+        }
+    }).$name(`${surface.name}ClipFs`);
 }
 
 // TGSL cannot construct dynamically named varying fields; generate the per-surface WGSL entry.
@@ -1369,12 +1434,11 @@ export function compileMaterial<
                         alphaPipelineKey,
                         cullMode,
                         SAMPLE_COUNT,
-                        false,
+                        0,
                         mask,
                     ),
         prepassSingle: null,
-        normal: null,
-        normalSingle: null,
+        outputs: [],
         point: null,
         cascade: null,
         single: null,
@@ -1409,7 +1473,7 @@ export function ensureSingle(world: World, t: CompiledMaterial): void {
                 t.args.alphaPipelineKey,
                 t.args.cullMode,
                 1,
-                false,
+                0,
                 t.args.mask,
             );
         return;
@@ -1455,7 +1519,7 @@ export function ensureSingle(world: World, t: CompiledMaterial): void {
                 alphaPipelineKey,
                 cullMode,
                 1,
-                false,
+                0,
                 t.args.mask,
             );
     }
@@ -1497,15 +1561,16 @@ const depthOnlyFs = tgpu
     })
     .$name("prepassDepthOnlyFs");
 
-/** Opaque uses the compact depth stream unless normals or a vertex function need the main stream; clipped inputs retain material alpha.
- * Every depth pipeline shades under {@link recordLitNormal}; normals write the normal it records. */
+/** Opaque uses the compact depth stream unless color outputs or a vertex function need the main stream;
+ * clipped inputs retain material alpha. Every depth pipeline shades under {@link recordLit}; `outputs`
+ * ({@link PrepassOutput} bits) write the normal and base color it records and the drawn eid. */
 function compilePrepass(
     world: World,
     surface: AnyMaterialType,
     alphaPipelineKey: number,
     cullMode: number,
     sampleCount = SAMPLE_COUNT,
-    normals = false,
+    outputs = 0,
     mask = 0,
 ): TgpuRenderPipeline<any> | null {
     if (
@@ -1520,15 +1585,17 @@ function compilePrepass(
         depthWriteEnabled: true,
         depthCompare: "greater",
     };
-    const root = materialRoot(world, surface).with(lightingSlot, recordLitNormal);
+    const root = materialRoot(world, surface).with(lightingSlot, recordLit);
     const clip = alphaPipelineKey !== AlphaPipelineKey.Opaque;
     const varying = Object.keys(surface.varyings ?? {}).length > 0;
+    const writes = outputs !== 0;
+    const targets = writes ? prepassOutputTargets(outputs) : undefined;
     const depthOnly = root
         .createRenderPipeline({
             // Depth alone reads no varyings, so a vertex function's opaque depth takes the main
             // stream without them.
             vertex:
-                clip || normals
+                clip || writes
                     ? varying || mask || surface.vertexTangent
                         ? varyingVs(surface, true, "Clip", mask)
                         : colorVs(surface, true)
@@ -1538,17 +1605,17 @@ function compilePrepass(
                         ? colorVs(surface, true)
                         : prepassVs(surface),
             fragment: clip
-                ? (clipFs(surface, normals, true, cullMode, mask) as never)
-                : normals
-                  ? (clipFs(surface, true, false, cullMode, mask) as never)
+                ? (clipFs(surface, outputs, true, cullMode, mask) as never)
+                : writes
+                  ? (clipFs(surface, outputs, false, cullMode, mask) as never)
                   : depthOnlyFs,
-            targets: (normals ? { color: { format: NORMAL_FORMAT } } : undefined) as never,
+            targets: targets as never,
             primitive,
             depthStencil,
             multisample: { count: sampleCount },
         })
         .$name(
-            `standard-prepass-${variantName(surface, alphaPipelineKey, cullMode)}-${sampleCount}x${mask ? `-streams${mask}` : ""}`,
+            `standard-prepass-${variantName(surface, alphaPipelineKey, cullMode)}-${sampleCount}x${mask ? `-streams${mask}` : ""}${outputs & PrepassOutput.Normal ? "-normal" : ""}${outputs & PrepassOutput.BaseColor ? "-base-color" : ""}${outputs & PrepassOutput.Entity ? "-entities" : ""}`,
         );
     return depthOnly;
 }
@@ -2079,7 +2146,7 @@ function compileShadow(
         depthWriteEnabled: true,
         depthCompare: "greater",
     };
-    const root = materialRoot(world, surface).with(lightingSlot, recordLitNormal);
+    const root = materialRoot(world, surface).with(lightingSlot, recordLit);
     const clip = alphaPipelineKey !== AlphaPipelineKey.Opaque;
     const varying = !!surface.varyings && Object.keys(surface.varyings).length > 0;
     const point = root
@@ -2243,36 +2310,33 @@ export function getBackground(world: World, bg: AnyBackground): CompiledBackgrou
     return compiled;
 }
 
-export function ensureNormalPrepass(
+/** The prepass variant writing the requested color outputs at the given sample count; `entities`
+ * requires `single`, since ENTITY_FORMAT cannot be multisampled. */
+export function ensureOutputPrepass(
     world: World,
     t: CompiledMaterial,
     single: boolean,
+    normals: boolean,
+    baseColor: boolean,
+    entities: boolean,
 ): TgpuRenderPipeline<any> | null {
     if (!t.prepass) return null;
-    if (single)
-        return (t.normalSingle ??= compilePrepass(
-            world,
-            t.owner,
-            t.args.alphaPipelineKey,
-            t.args.cullMode,
-            1,
-            true,
-            t.args.mask,
-        ));
-    return (t.normal ??= compilePrepass(
+    const { alphaPipelineKey, cullMode, mask } = t.args;
+    const index = prepassOutputs(single, normals, baseColor, entities);
+    return (t.outputs[index] ??= compilePrepass(
         world,
         t.owner,
-        t.args.alphaPipelineKey,
-        t.args.cullMode,
-        SAMPLE_COUNT,
-        true,
-        t.args.mask,
-    ));
+        alphaPipelineKey,
+        cullMode,
+        single ? 1 : SAMPLE_COUNT,
+        index & ~SINGLE_SAMPLED,
+        mask,
+    )!);
 }
 
 /** Prepare registered material types and backgrounds for the instance table's `capacity`.
  * `singleSample` includes no-AA variants; `stacked` includes stacked-camera AlphaToCoverage.
- * Normal-prepass variants follow current camera requests. Compilation is queued at warm and awaited after warm. */
+ * Normal-, base color- and entity-prepass variants follow current camera requests. Compilation is queued at warm and awaited after warm. */
 export async function prepareMaterialTypes(
     world: World,
     capacity: number,
@@ -2281,17 +2345,21 @@ export async function prepareMaterialTypes(
 ): Promise<void> {
     flushMeshes(world);
     const pipelines = new Map<TgpuRenderPipeline<any>, string>();
-    const normalSamples = new Set<number>();
+    // Each requested output variant, as a prepassOutputs index.
+    const outputVariants = new Set<number>();
     const normalRequests = world.resource(NormalPrepassRequests);
     for (const eid of world.query([Camera])) {
         const view = world.resource(Views).get(eid);
-        if (
+        const single = world.storage(Camera).antialias.get(eid) === 0;
+        const normals =
             world.has(eid, NormalPrepass) ||
             world.resource(MaterialTypes).types.some((type) => type?.readsPrepass?.normal) ||
-            normalRequests.some((request) => request(world, eid, view))
-        ) {
-            normalSamples.add(world.storage(Camera).antialias.get(eid) === 0 ? 1 : SAMPLE_COUNT);
-        }
+            normalRequests.some((request) => request(world, eid, view));
+        const baseColor = world.has(eid, BaseColorPrepass);
+        // An antialiased entity request is refused when it records.
+        const entities = single && world.has(eid, EntityPrepass);
+        if (normals || baseColor || entities)
+            outputVariants.add(prepassOutputs(single, normals, baseColor, entities));
     }
     for (const type of world.resource(MaterialTypes).types) {
         if (!type) continue;
@@ -2316,8 +2384,15 @@ export async function prepareMaterialTypes(
                     mask,
                 );
                 if (singleSample) ensureSingle(world, compiled);
-                for (const samples of normalSamples) {
-                    const pipeline = ensureNormalPrepass(world, compiled, samples === 1);
+                for (const variant of outputVariants) {
+                    const pipeline = ensureOutputPrepass(
+                        world,
+                        compiled,
+                        (variant & SINGLE_SAMPLED) !== 0,
+                        (variant & PrepassOutput.Normal) !== 0,
+                        (variant & PrepassOutput.BaseColor) !== 0,
+                        (variant & PrepassOutput.Entity) !== 0,
+                    );
                     if (pipeline) pipelines.set(pipeline, type.name);
                 }
                 if (stacked && alphaPipelineKey === AlphaPipelineKey.AlphaToCoverage)

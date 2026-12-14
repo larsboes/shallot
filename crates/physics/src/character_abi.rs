@@ -1,6 +1,9 @@
 //! Resident-world adapter for the sample character movement phase.
 use crate::{character::*, math::Vec3};
 use core::mem::MaybeUninit;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod transition_fixture;
 static mut INPUT: MaybeUninit<Input> = MaybeUninit::uninit();
 static mut OUTPUT: MaybeUninit<Output> = MaybeUninit::uninit();
 #[export_name = "characterInputPtr"]
@@ -17,7 +20,13 @@ struct Resident {
     max_speed: f32,
 }
 impl Resident {
-    unsafe fn query(&self, op: u32, origin: Vec3, translation: Vec3) -> &'static [u32] {
+    unsafe fn query(
+        &self,
+        op: u32,
+        origin: Vec3,
+        translation: Vec3,
+        support: bool,
+    ) -> &'static [u32] {
         let h = core::slice::from_raw_parts_mut(crate::world_query::header_ptr(), 20);
         h[6] = 0;
         h[7] = 1;
@@ -31,7 +40,11 @@ impl Resident {
         q[9] = translation.x;
         q[10] = translation.y;
         q[11] = translation.z;
-        crate::world_query::run_in_world(self.world, op, 0);
+        if support {
+            crate::world_query::run_support_cast(self.world);
+        } else {
+            crate::world_query::run_in_world(self.world, op, 0);
+        }
         core::slice::from_raw_parts(crate::world_query::result_ptr(), 80)
     }
 }
@@ -45,7 +58,7 @@ fn vector(r: &[u32], i: usize) -> Vec3 {
 impl World for Resident {
     fn ray(&mut self, origin: Vec3, translation: Vec3) -> Option<Ground> {
         unsafe {
-            let r = self.query(3, origin, translation);
+            let r = self.query(3, origin, translation, false);
             (r[0] != u32::MAX).then(|| Ground {
                 shape: r[0],
                 fraction: f32::from_bits(r[5]),
@@ -67,7 +80,7 @@ impl World for Resident {
             q[7] = 2.0;
             q[8] = radius;
             q[14..20].copy_from_slice(&[a.x, a.y, a.z, b.x, b.y, b.z]);
-            let r = self.query(5, position, Vec3::ZERO);
+            let r = self.query(5, position, Vec3::ZERO, false);
             let count = r[0] as usize;
             for (i, c) in contacts[..count].iter_mut().enumerate() {
                 let n = 16 + 8 * i;
@@ -84,7 +97,18 @@ impl World for Resident {
         }
     }
     fn cast(&mut self, position: Vec3, delta: Vec3) -> f32 {
-        unsafe { f32::from_bits(self.query(6, position, delta)[3]) }
+        unsafe { f32::from_bits(self.query(6, position, delta, false)[3]) }
+    }
+    fn cast_support(&mut self, position: Vec3, delta: Vec3) -> Option<Ground> {
+        unsafe {
+            let r = self.query(6, position, delta, true);
+            (r[0] != u32::MAX).then(|| Ground {
+                shape: r[0],
+                fraction: f32::from_bits(r[3]),
+                point: position.add(vector(r, 6)),
+                normal: vector(r, 9),
+            })
+        }
     }
     fn body(&mut self, shape: u32) -> Body {
         unsafe {

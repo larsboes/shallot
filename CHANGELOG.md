@@ -6,6 +6,37 @@
 
 - added an optional `maxRooms` cap on open rooms and unclaimed reservations in `serveRooms`
 
+## 0.11.0-next.3
+
+### highlights
+
+- added `BaseColorPrepass`: a camera holding it gets `view.baseColor`, a `BASE_COLOR_FORMAT` (`rgba8unorm-srgb`) prepass target holding each pixel's material base color before lighting, written by every draw that writes prepass depth, for `StandardMaterial` with its textures and for custom `MaterialPlugin` types
+- changed `PhaseRenderer.prepass` target layouts to place a base color target, when set, after normals and before entities, and a hand-built `View` to supply `baseColor`. see [MIGRATION.md](https://github.com/dylanebert/shallot/blob/v0.11.0-next.3/MIGRATION.md#renderer-bindings-and-prepass-targets)
+
+## 0.11.0-next.2
+
+### highlights
+
+- added `EntityPrepass`: a camera holding it gets `view.entities`, an `ENTITY_FORMAT` (`r32uint`) prepass target naming the entity drawn at each pixel
+- added `serveRooms` to host independent rooms of one game on one Bun server, with quick join, private codes, a public room listing, held-seat resume, bots, a party leader and kicks
+- changed `shallot publish --server fly` to keep server records on one persistent volume. see [MIGRATION.md](https://github.com/dylanebert/shallot/blob/v0.11.0-next.2/MIGRATION.md#fly-publish-requires-a-persistent-volume)
+
+### changes
+
+- added a rooms example: a party lobby with fixed seats, bots, private codes and resume
+- added `Game.onAuth` for game-authored admission; seats stay reserved while it runs, and its refusals reach the client verbatim
+- added `RoomBots`, `RoomModeration`, `RoomLeader`, `RoomBot`, `ThinClient`, `ClientId` and `PlayerId`, and `local(game, { rooms: true })` for rooms over local links without a socket
+- added `ServerSession.server.sendMessage` for one-off server messages to one client or all, delivered on its live stream
+- changed `ServerSession.server.disconnect` to take a `ClientId`. see [MIGRATION.md](https://github.com/dylanebert/shallot/blob/v0.11.0-next.2/MIGRATION.md#multiplayer)
+- added `text(byteCapacity)` component fields holding bounded UTF-8, snapshotted and replicated like numeric fields, with `encodeText`, `readText` and `writeText`; operations can carry text
+- changed `serveGame` and `serveRooms` to refuse malformed, oversized and excess client messages at the connection, and to close a seat 30 s behind in confirmed replication; clients send upstream at most once per tick
+- added Fly publish safeguards: a project lock against overlapping deploys, retries bounded to the original storage, checks that the Machine runs the release image and the rooms listing answers, and a report of excess resources with their cost
+- fixed `readRenderGlobalTransform` returning the latest fixed-tick placement for an entity without render history, instead of the interpolated placement the GPU draws; such an entity is enrolled on its first read
+- fixed Add-mode meshes' render history not being leased with the other blended modes
+- fixed stale attribute warnings after a mesh slot is reused
+- changed the glTF example to open on BrainStem and load each model on selection
+- raised the minimum Bun to 1.4.5 and the Playwright peer to 1.65.1
+
 ## 0.11.0-next.1
 
 ### highlights

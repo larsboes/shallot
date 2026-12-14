@@ -559,7 +559,7 @@ function materialFragmentContext<
          * z and w retain WGSL @builtin(position) semantics: depth and interpolated reciprocal clip w.
          * Depth and shadow passes use their own render target's coordinates. */
         fragCoord: d.vec4f,
-        /** True where the fragment runs in a depth prepass, normal prepass or shadow map, which shade
+        /** True where the fragment runs in a prepass or shadow map, which shade
          * with lighting stubbed and their own fragCoord; false in the color pass. Side effects such as
          * storage writes belong under `!ctx.prepass`, as Bevy's `PREPASS_PIPELINE` guards prepass code. */
         prepass: d.bool,
@@ -1248,6 +1248,7 @@ const transparentHistory = {
             const readable =
                 mode === AlphaModeCode.Blend ||
                 mode === AlphaModeCode.Premultiplied ||
+                mode === AlphaModeCode.Add ||
                 mode === AlphaModeCode.Multiply;
             if (readable) {
                 if (!readers.has(eid)) readers.set(eid, retainRenderTransformHistory(world, eid));
