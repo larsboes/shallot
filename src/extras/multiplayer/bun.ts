@@ -18,6 +18,8 @@ const IngressBurst = 500 * 7;
 const MaxQueued = 64 * MAX_MESSAGE_BYTES;
 
 type SocketData = { url: URL } | ServerWebSocketConnection | undefined;
+/** Returns a response to refuse a request, or undefined to let it through. */
+type RequestGuard = (request: Request, address: string | undefined) => Response | undefined;
 
 /** A single accepted peer. close releases queued bytes as well as the socket. */
 export class ServerWebSocketConnection implements Connection {
@@ -104,11 +106,18 @@ export function serveWebSocket(options: {
     validate?: (bytes: Uint8Array) => boolean;
     disconnect: (connection: ServerWebSocketConnection, code: number) => void;
     fetch?: (request: Request) => Response | undefined;
+    guard?: RequestGuard;
+    maxRequestBodySize?: number;
+    development?: boolean;
 }) {
     return Bun.serve<SocketData>({
         hostname: options.hostname,
         port: options.port,
+        maxRequestBodySize: options.maxRequestBodySize,
+        development: options.development,
         fetch(request, server) {
+            const refusal = options.guard?.(request, server.requestIP(request)?.address);
+            if (refusal) return refusal;
             if (server.upgrade(request, { data: { url: new URL(request.url) } })) return;
             return (
                 options.fetch?.(request) ??
@@ -218,6 +227,12 @@ interface RoomHostOptions {
     maxRooms?: number;
     /** Allowed browser origin for GET and POST /rooms. Omit for same-origin access. */
     roomsOrigin?: string;
+    /** Refuse an HTTP request before room routes, app handlers, or WebSocket upgrade. */
+    guard?: RequestGuard;
+    /** Bun's request body limit in bytes. */
+    maxRequestBodySize?: number;
+    /** Bun's development mode, which shows detailed error pages. */
+    development?: boolean;
     /** Handles HTTP requests outside /rooms that do not upgrade to WebSocket. */
     fetch?: (request: Request) => Response | undefined;
     /** Test-only monotonic time in milliseconds for code expiry; defaults to performance.now. */

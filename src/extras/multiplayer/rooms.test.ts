@@ -419,3 +419,40 @@ test.each(["last leave", "stop", "failure"] as const)(
         }
     },
 );
+
+test("the request guard refuses room routes and upgrades before they run", async () => {
+    const seen: (string | undefined)[] = [];
+    const host = serveRooms(
+        {
+            plugins: [],
+            schema: [],
+            maxClients: 2,
+            rules: () => [],
+            validateIntent: () => false,
+            applyIntent() {},
+        },
+        {
+            hostname: "127.0.0.1",
+            port: 0,
+            guard(request, address) {
+                seen.push(address);
+                return new URL(request.url).searchParams.has("refuse")
+                    ? new Response("refused", { status: 429 })
+                    : undefined;
+            },
+        },
+    );
+    try {
+        const refused = await fetch(`http://127.0.0.1:${host.port}/rooms?refuse`, {
+            method: "POST",
+        });
+        expect(refused.status).toBe(429);
+        expect(await refused.text()).toBe("refused");
+        const close = await roomSocket(host.port, "joinOrCreate&refuse").closed;
+        expect(close.code).not.toBe(1000);
+        expect((await requestCode(host.port)).status).toBe(201);
+        expect(seen.every((address) => address === "127.0.0.1")).toBe(true);
+    } finally {
+        host.stop();
+    }
+});

@@ -481,6 +481,7 @@ export function client(
                 url.searchParams.set("credential", options.credential);
             const publicUrl = new URL(url);
             publicUrl.searchParams.delete("credential");
+            publicUrl.searchParams.delete("creator");
             const endpoint = publicUrl.href;
             let socket: WebSocket;
             try {
