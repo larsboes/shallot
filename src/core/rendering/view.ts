@@ -269,7 +269,9 @@ function rejectFrameCaptures(view: View, error: Error): void {
 // Consumer bundlers may omit import.meta.env; missing or inaccessible DEV means production.
 export function devEnabled(): boolean {
     try {
-        const env = import.meta.env as Record<string, unknown> | undefined;
+        // A local type, not a global ImportMeta augmentation: an augmentation would make this
+        // property optional in every consumer program that imports the package entry.
+        const env = (import.meta as { readonly env?: Record<string, unknown> }).env;
         return env?.DEV === true;
     } catch {
         return false;
