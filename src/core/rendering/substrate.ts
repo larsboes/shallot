@@ -145,6 +145,10 @@ export {
 
 const SLOT_FLOATS = VIEW_BYTES / 4;
 const CAMERAS = [Camera];
+
+function cameraIsActive(world: World, eid: number): boolean {
+    return world.storage(Camera).active.get(eid) !== 0;
+}
 const GLOBAL_TRANSFORM_PASS: GPUComputePassDescriptor = {};
 function basisColumn(world: Float32Array, base: number, out: Float32Array, at: number): void {
     const x = world[base];
@@ -385,7 +389,7 @@ export function initialStackedViews(world: World): ViewSlot[] {
     const eids: number[] = [];
     const views: ViewSlot[] = [];
     for (const [eid, view] of world.resource(Views)) {
-        if (!world.has(eid, Camera) || !view.target) continue;
+        if (!view.target || !world.has(eid, Camera) || !cameraIsActive(world, eid)) continue;
         eids.push(eid);
         views.push(view);
     }
@@ -406,6 +410,7 @@ export const PrepareViewsSystem: System = {
         const frame = world.resource(renderFrameKey);
         let count = 0;
         for (const eid of world.query(CAMERAS)) {
+            if (!cameraIsActive(world, eid)) continue;
             const view = bindCamera(eid, world);
             if (!view || (!view.context && !view.texture)) continue;
             frame.targetEids[count] = eid;
@@ -458,7 +463,8 @@ export const BeginFrameSystem: System = {
             view.framebufferFormat = undefined;
             view.present = null;
             view.canvasTexture = undefined;
-            if (view.context || view.texture) continue;
+            view.slot = MAX_SLOTS;
+            if (view.context || view.texture || !cameraIsActive(world, eid)) continue;
             sizeView(world, eid, view);
             if (view.width === 0 || view.height === 0) continue;
             _renderFrame.depthOnlyEids[depthOnly] = eid;
@@ -487,10 +493,6 @@ export const BeginFrameSystem: System = {
                 acquiredTexture = acquireCanvasTexture(world, view);
             }
             const texture = view.texture ?? acquiredTexture;
-            if (view.context) {
-                view.canvasTexture = texture;
-                view.canvasTextureReused = view.surfaceTexture === texture;
-            }
             if (!texture) continue;
             if (view.surfaceTexture !== texture) {
                 view.surfaceTexture = texture;

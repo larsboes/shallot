@@ -1,6 +1,6 @@
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
-import { DEPTH_FORMAT, presentingViews, type View, Views } from "../../core/rendering";
+import { DEPTH_FORMAT, MAX_SLOTS, presentingViews, type View, Views } from "../../core/rendering";
 import type { World } from "../../engine";
 import {
     beginComputePass,
@@ -343,10 +343,9 @@ function compactMetaScratch(world: World, count: number): Uint32Array {
 // Missing combo views must not alias slot zero's culled set. Warn once until a clean frame.
 
 /**
- * Writes attached combo view slots and their original indices into `slots` and `indices`.
- * Missing views indicate a detached/recycled combo camera and warn once per episode until a clean
- * frame; they are skipped rather than mapped to slot zero. Returns the valid prefix length; callers must compact
- * faceVP/comboMeta by the same indices to preserve dense combo addressing.
+ * Writes selected combo view slots and their original indices into `slots` and `indices`.
+ * Unselected views are skipped silently. Missing views warn once until a call finds none.
+ * Returns the valid prefix length; callers compact faceVP/comboMeta by the same indices.
  */
 export function comboViewSlots(
     world: World,
@@ -360,13 +359,14 @@ export function comboViewSlots(
     let missed = 0;
     for (let c = 0; c < combos.length; c++) {
         const view = world.resource(Views).get(combos[c]);
-        if (view) {
-            slots[count] = view.slot;
-            indices[count] = c;
-            count++;
-        } else {
+        if (!view) {
             missed++;
+            continue;
         }
+        if (view.slot >= MAX_SLOTS) continue;
+        slots[count] = view.slot;
+        indices[count] = c;
+        count++;
     }
     if (missed > 0) {
         if (!_atlasState.comboMissWarned) {
