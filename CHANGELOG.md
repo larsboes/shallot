@@ -4,6 +4,7 @@
 
 ### changes
 
+- added `attachCanvas` to the rendering exports, so a host page can bind a camera to its own canvas when another `<canvas>` comes first in the document
 - added an optional `maxRooms` cap on open rooms and unclaimed reservations in `serveRooms`
 - added `guard`, `maxRequestBodySize` and `development` to `serveRooms`; the guard can refuse a request before room routes, app handlers or a WebSocket upgrade
 - changed `client` to remove the `creator` token from the endpoint shown in errors

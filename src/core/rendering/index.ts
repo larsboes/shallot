@@ -51,6 +51,8 @@ export {
     Tonemapping,
     TonemappingSystem,
 } from "./tonemapping-state";
+/** Bind a camera to a specific canvas instead of the first `<canvas>` in the document. */
+export { attachCanvas } from "./view";
 export { viewportToWorld, worldToViewport } from "./viewport-to-world";
 export { VisualCorrection } from "./visual-correction";
 export { Xform, xformMat, xformNormal, xformPoint, xformQuat, xformWgsl } from "./xform";
