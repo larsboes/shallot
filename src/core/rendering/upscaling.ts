@@ -12,7 +12,7 @@ import {
     setViewport,
 } from "../../engine/runtime";
 import { Camera } from "./camera";
-import { fullscreenVertex } from "./tonemapping";
+import { fullscreenVertex } from "./fullscreen";
 import type { View } from "./view";
 
 const upscalingLayout = tgpu.bindGroupLayout({

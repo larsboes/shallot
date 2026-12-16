@@ -4,6 +4,7 @@
 
 ### changes
 
+- moved `fullscreenVertex` into its own module, so importing it, or images and upscaling that use it, no longer pulls the tonemapping LUT data into a bundle; `tonemapping` still exports it
 - removed the package's global `ImportMeta` augmentation; the engine reads its development flag through a local type, so a consumer's own `import.meta` typing stays as declared
 - added `attachCanvas` to the rendering exports, so a host page can bind a camera to its own canvas when another `<canvas>` comes first in the document
 - added an optional `maxRooms` cap on open rooms and unclaimed reservations in `serveRooms`
