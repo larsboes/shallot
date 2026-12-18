@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createConnection, createServer, Server, type Socket } from "node:net";
 import { TIMEOUT } from "@dylanebert/shallot/testing";
 import type { Connection, Game } from ".";
+import { networkDiagnostics } from "./diagnostics";
 import { createProxy, listenerReleased } from "./proxy";
 import { createSession } from "./testing";
 
@@ -29,9 +30,13 @@ async function traffic(seed = 1234, clients = 1) {
     });
     const peer = session.clients[0]!;
     const client = peer.connection!;
-    // Drain the join image before injecting faults on established sockets.
-    while (!client.receive().length) await Bun.sleep(1);
-    return { session, client, server: accepted[0]!, proxy: peer.proxy! };
+    const server = accepted[0]!;
+    // Reads can send periodic pings. Stop them before draining startup frames.
+    networkDiagnostics(session.server.world, server)!.remove();
+    server.send(new Uint8Array([255]));
+    while (!client.receive().some((frame) => frame.length === 1 && frame[0] === 255))
+        await Bun.sleep(1);
+    return { session, client, server, proxy: peer.proxy! };
 }
 
 async function receive(connection: Connection, count: number) {

@@ -119,8 +119,10 @@ export class WorldField<T extends FieldType = FieldType> {
         const column = this.#column;
         const oldCapacity = column.array.length / this.type.lanes;
         if (capacity <= oldCapacity) return;
-        let next = Math.max(16, oldCapacity);
-        while (next < capacity) next *= 2;
+        // Keep small columns cheap to grow. Above 1K rows, limit dense growth to 50% slack.
+        // A distant holder skips intermediate sizes and reserves through its dirty word.
+        const grown = oldCapacity < 1024 ? oldCapacity * 2 : Math.ceil(oldCapacity * 1.5);
+        const next = capacity <= grown ? grown : Math.ceil(capacity / 32) * 32;
         const array = new this.type.ctor(next * this.type.lanes);
         array.set(column.array);
         column.array = array;

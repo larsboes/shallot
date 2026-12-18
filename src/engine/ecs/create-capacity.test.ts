@@ -35,6 +35,24 @@ test("registered components without holders retain initial columns as entities g
     world.dispose();
 });
 
+test("a sparse first holder rounds to a dirty word before dense growth resumes", () => {
+    const world = new World();
+    const Late = component("SparseFirstHolder", { value: vec2 });
+    const value = world.storage(Late).value;
+    for (let i = 0; i < 1024; i++) world.create();
+    const first = world.create();
+    world.add(first, Late, { value: [7, 11] });
+    const capacity = Math.ceil((first + 1) / 32) * 32;
+    expect(value.column.length).toBe(capacity * 2);
+    let next = first;
+    while (next < capacity) next = world.create();
+    world.add(next, Late, { value: [13, 17] });
+    expect(value.column.length).toBe(Math.ceil(capacity * 1.5) * 2);
+    expect(value.x.get(first)).toBe(7);
+    expect(value.y.get(next)).toBe(17);
+    world.dispose();
+});
+
 test("restore preserves independently sized columns and zeroes later holders without shrinking", () => {
     const world = new World();
     const State = component("HolderCapacityRestore", { value: f32 });
