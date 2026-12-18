@@ -8,6 +8,8 @@ test("runApp steps a callback under half the median cadence but holds six pendin
     let time = 0;
     let pending = 0;
     let draws = 0;
+    let idle = false;
+    const steps: number[][] = [];
     Object.defineProperty(performance, "now", { configurable: true, value: () => time });
     globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
         if (typeof callback === "function" && delay === 0) {
@@ -21,6 +23,10 @@ test("runApp steps a callback under half the median cadence but holds six pendin
     try {
         app = await runApp({
             defaults: false,
+            shouldStep(timestamp, lastStep) {
+                steps.push([timestamp, lastStep]);
+                return !idle || timestamp - lastStep >= 32;
+            },
             plugins: [
                 {
                     name: "FrameScheduleProbe",
@@ -52,6 +58,21 @@ test("runApp steps a callback under half the median cadence but holds six pendin
 
         callback(40, 6);
         expect(draws).toBe(3);
+        idle = true;
+        callback(41);
+        expect(draws).toBe(3);
+        callback(49);
+        expect(draws).toBe(4);
+        idle = false;
+        callback(50);
+        expect(draws).toBe(5);
+        expect(steps).toEqual([
+            [16, 0],
+            [17, 16],
+            [41, 17],
+            [49, 17],
+            [50, 49],
+        ]);
     } finally {
         app?.dispose();
         globalThis.setTimeout = originalSetTimeout;

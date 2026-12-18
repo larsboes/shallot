@@ -102,6 +102,7 @@ test("cascadeFit's light box holds every corner of its camera slice, at any lens
         [0, -1, 0],
     ];
     let worstXY = 0;
+    let excessTexels = 0;
     let worstZ = 0;
     for (const fov of [20, 60, 100]) {
         const tanH = Math.tan((fov * Math.PI) / 360);
@@ -122,7 +123,7 @@ test("cascadeFit's light box holds every corner of its camera slice, at any lens
                     cam.set([...r, 0, ...u, 0, -f[0], -f[1], -f[2], 0, 3, 2, -5, 1]);
                     for (const sun of suns) {
                         for (const [near, far] of slices) {
-                            cascadeFit(
+                            const slice = cascadeFit(
                                 cam,
                                 CameraMode.Perspective,
                                 fov,
@@ -162,6 +163,14 @@ test("cascadeFit's light box holds every corner of its camera slice, at any lens
                                 const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
                                 const depth = vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14];
                                 worstXY = Math.max(worstXY, Math.abs(x), Math.abs(y));
+                                const halfWidth = slice.receiverWidth! / 2;
+                                const halfHeight = slice.receiverHeight! / 2;
+                                const texel = (2 * fit.extent[0]) / resolution;
+                                excessTexels = Math.max(
+                                    excessTexels,
+                                    (Math.abs(x) * fit.extent[0] - halfWidth) / texel,
+                                    (Math.abs(y) * fit.extent[0] - halfHeight) / texel,
+                                );
                                 worstZ = Math.max(worstZ, Math.abs(depth * 2 - 1));
                             }
                         }
@@ -170,6 +179,8 @@ test("cascadeFit's light box holds every corner of its camera slice, at any lens
             }
         }
     }
+    // The snapped center can move half a texel on either axis.
+    expect(excessTexels).toBeLessThanOrEqual(0.501);
     expect(worstXY).toBeLessThanOrEqual(1 + 1 / resolution);
     expect(worstZ).toBeLessThanOrEqual(1 + 1e-6);
 });

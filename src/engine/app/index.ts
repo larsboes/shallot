@@ -96,6 +96,12 @@ export interface Loading {
  * the {@link createApp} / {@link runApp} configuration: plugins and startup behavior.
  */
 export interface AppConfig {
+    /**
+     * Optional runApp pacing policy, called after the first step on eligible frames.
+     * Return false to skip this step and draw. The next step includes skipped time.
+     * Times are frame timestamps in milliseconds. createApp does not drive frames.
+     */
+    shouldStep?: (timestamp: number, lastStep: number) => boolean;
     /** plugins to load, unioned with the built-in defaults unless `defaults` is `false` */
     plugins: Plugin[];
     /** startup screen; defaults to the one set by `setDefaultLoading` */
@@ -542,6 +548,7 @@ export async function runApp(config: AppConfig): Promise<App> {
                 // The headless setTimeout path supplies no timestamp.
                 const t = timestamp ?? now();
                 if ((pending?.() ?? 0) >= MAX_FRAMES_IN_FLIGHT) return;
+                if (lastTime >= 0 && config.shouldStep && !config.shouldStep(t, lastTime)) return;
                 const dt = frameDelta(t, lastTime);
                 lastTime = t;
                 world.fenceWaitSink?.(pendingFenceWaitMs);

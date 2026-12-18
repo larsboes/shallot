@@ -47,6 +47,9 @@ export const MAX_CASCADES = 4;
  */
 export interface DirectionalLightShadowMap {
     size: number;
+    /** Cull casters outside the main perspective camera's projected slices. Enable only
+     * when no other view or effect samples the atlas outside that camera's frustum. */
+    cullToMainView?: boolean;
 }
 
 export const DirectionalLightShadowMap: Resource<DirectionalLightShadowMap> = {
@@ -78,6 +81,9 @@ type LightFit = {
     up: Float64Array;
     /** `[cover, depth]`: the ortho half-extent and the near-extended box depth */
     extent: Float64Array;
+    /** Projected slice dimensions before texel snapping and filtering. */
+    receiverWidth?: number;
+    receiverHeight?: number;
 };
 
 // The light box's axes: right, up (both perpendicular to the sun, the texel-snap plane) and the unit sun
@@ -280,6 +286,8 @@ export function cascadeFit(
         minD = Math.min(minD, d);
         maxD = Math.max(maxD, d);
     }
+    out.receiverWidth = maxR - minR;
+    out.receiverHeight = maxU - minU;
     const cr = (minR + maxR) / 2;
     const cu = (minU + maxU) / 2;
     const cd = (minD + maxD) / 2;
@@ -388,7 +396,7 @@ export function cascadeAtlasSize(resolution: number, n: number): number {
 
 // shadow cameras and their retained atlas inputs belong to the World that authors the lights. Frame-local
 // matrix scratch below is reused synchronously; no cached eid, signature, output buffer or warning latch crosses Worlds.
-const CASC_KEY_FLOATS = 29;
+const CASC_KEY_FLOATS = 30;
 interface ShadowRuntime {
     cascadeEids: number[];
     cascadeCount: number;
@@ -399,6 +407,7 @@ interface ShadowRuntime {
     cascadeFar: Float32Array;
     cascadeCover: Float32Array;
     cascadeDepth: Float32Array;
+    cullRadius: Float32Array;
     sunBias: Float64Array;
     sunTowardLight: Float64Array;
     sunCascades: number;
@@ -433,6 +442,7 @@ const createShadowRuntime = (): ShadowRuntime => {
         cascadeFar: new Float32Array(MAX_CASCADES),
         cascadeCover: new Float32Array(MAX_CASCADES),
         cascadeDepth: new Float32Array(MAX_CASCADES),
+        cullRadius: new Float32Array(MAX_CASCADES),
         sunBias: new Float64Array(2),
         sunTowardLight: new Float64Array(3),
         sunCascades: 0,
@@ -602,8 +612,8 @@ function syncCascadePool(world: World, shadow: ShadowRuntime, n: number): void {
     if (syncCameraPool(world, shadow.cascadeEids, n, 0)) shadow.cascKey.fill(Number.NaN);
 }
 
-// Culling must use the same light-space projection as atlas rasterization.
-function poseCascade(world: World, eid: number, fit: LightFit): void {
+// Keep the atlas orientation and depth. Only the cull footprint may be smaller.
+function poseCascade(world: World, eid: number, fit: LightFit, radius: number): void {
     const { eye, focus, up } = fit;
     const q = lookAtRotation(
         eye[0],
@@ -620,9 +630,7 @@ function poseCascade(world: World, eid: number, fit: LightFit): void {
     world.storage(GlobalTransform).rotation.set(eid, ...q);
     world.storage(Camera).mode.set(eid, CameraMode.Orthographic);
     world.storage(Camera).near.set(eid, 0);
-    // size = the cover, far = the near-extended box depth (2·cover + margin), so the cull frustum matches the
-    // render box and the toward-light occluder margin is culled in, not clipped out
-    world.storage(Camera).size.set(eid, fit.extent[0]);
+    world.storage(Camera).size.set(eid, radius);
     world.storage(Camera).far.set(eid, fit.extent[1]);
 }
 
@@ -702,6 +710,13 @@ export function updateCascades(world: World, main: number): void {
     _cascNext[26] = _sunDir[0];
     _cascNext[27] = _sunDir[1];
     _cascNext[28] = _sunDir[2];
+    // Allow half a texel for snapping, the Gaussian footprint and a rounding guard.
+    // The depth bias moves parallel to the light, not across the receiver plane.
+    const inset =
+        !ortho && world.resource(DirectionalLightShadowMap).cullToMainView
+            ? 5 + Math.abs(shadow.sunBias[1]) * Math.SQRT2
+            : 0;
+    _cascNext[29] = inset;
     let changed = false;
     for (let i = 0; i < CASC_KEY_FLOATS; i++) {
         if (shadow.cascKey[i] !== _cascNext[i]) {
@@ -716,7 +731,7 @@ export function updateCascades(world: World, main: number): void {
             const cam = shadow.cascadeEids[i];
             if (cam === undefined) continue;
             if (
-                world.storage(Camera).size.get(cam) !== shadow.cascadeCover[i] ||
+                world.storage(Camera).size.get(cam) !== shadow.cullRadius[i] ||
                 world.storage(Camera).far.get(cam) !== shadow.cascadeDepth[i]
             ) {
                 changed = true;
@@ -768,8 +783,7 @@ export function updateCascades(world: World, main: number): void {
             farBound = farSplit;
         }
         cascadeTileRect(i, n, shadow.cascadeRects, i * 4);
-        // unfolded receiver viewProj (ortho × lookAt) — matches `computeClipFromWorld` of this cascade's camera
-        // (aspect 1), so the cull frustum and the render projection agree; the folded VP adds the tile placement
+        // Receiver and atlas keep the full rotation-stable projection and texel grid.
         orthographic(_fit.extent[0], 1, 0, _fit.extent[1], _cascProj);
         lookAt(
             _fit.eye[0],
@@ -796,7 +810,28 @@ export function updateCascades(world: World, main: number): void {
         shadow.cascadeCover[i] = _fit.extent[0];
         shadow.cascadeDepth[i] = _fit.extent[1];
         const cam = shadow.cascadeEids[i];
-        if (cam !== undefined) poseCascade(world, cam, _fit);
+        if (cam !== undefined) {
+            const cover = _fit.extent[0];
+            const view = cameraView(world, cam)!;
+            // The depth-only view supplies the cull aspect, not the atlas viewport.
+            // Round outward to whole shadow texels on both axes.
+            if (inset && cover > 0) {
+                const texel = (2 * cover) / resolution;
+                view.width = Math.min(
+                    resolution,
+                    Math.ceil(_fit.receiverWidth! / texel + 2 * inset),
+                );
+                view.height = Math.min(
+                    resolution,
+                    Math.ceil(_fit.receiverHeight! / texel + 2 * inset),
+                );
+                shadow.cullRadius[i] = (view.height * texel) / 2;
+            } else {
+                view.width = view.height = 1;
+                shadow.cullRadius[i] = cover;
+            }
+            poseCascade(world, cam, _fit, shadow.cullRadius[i]);
+        }
     }
     shadow.cascadeCount = n;
 }

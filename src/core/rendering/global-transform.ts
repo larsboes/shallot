@@ -5,7 +5,7 @@ import type { Plugin } from "../../engine";
 import {
     type Component,
     component,
-    type GpuTable,
+    GpuTable,
     type Resource,
     type System,
     type World,
@@ -87,10 +87,12 @@ export interface GlobalTransformRuntime {
     scratch: Float32Array;
     source: Float32Array;
     ranges: Uint32Array;
+    spans: Uint32Array[];
     pipeline?: GPUComputePipeline;
     group?: GPUBindGroup;
     generation: number;
     params?: GPUBuffer;
+    frameOnly: boolean;
     historyNeedsPromotion: boolean;
     historyPromotionOnSubmit: boolean;
     historyDiscontinuitiesOnSubmit: Uint32Array;
@@ -113,7 +115,9 @@ export const GlobalTransformHistory: Resource<GlobalTransformRuntime> = {
             scratch: new Float32Array(12),
             source: new Float32Array(0),
             ranges: new Uint32Array(4),
+            spans: [GpuTable.stageRanges(), GpuTable.stageRanges()],
             generation: -1,
+            frameOnly: false,
             historyNeedsPromotion: false,
             historyPromotionOnSubmit: false,
             historyDiscontinuitiesOnSubmit: new Uint32Array(1),
@@ -246,6 +250,7 @@ export const GlobalTransformHistoryEndSystem: System = {
         const runtime = world.resource(GlobalTransformHistory);
         captureCpuHistory(world, runtime, false);
         if (runtime.enabled) {
+            runtime.frameOnly = false;
             runtime.tickCount = 1;
             captureCurrent(world, 1);
         }
@@ -261,6 +266,8 @@ export const PrepareGlobalTransformHistorySystem: System = {
         const runtime = world.resource(GlobalTransformHistory);
         if (!runtime.enabled) return;
         discardJumpedHistory(world, runtime);
+        // Phase 1 already contains any writes from the last fixed tick or an unsubmitted draw.
+        runtime.frameOnly = !runtime.ranges[3] && !runtime.historyDiscarded;
         markFrameWrites(world, runtime);
         captureCurrent(world, 1);
         runtime.render!.upload();
@@ -471,7 +478,7 @@ function captureCurrent(world: World, phase: number): void {
     const runtime = world.resource(GlobalTransformHistory);
     const current = runtime.current!;
     runtime.cpuPrepared = false;
-    current.prepareUpload();
+    current.prepareUpload(true);
     if (runtime.source.buffer !== current.bytes.buffer) {
         runtime.source = new Float32Array(
             current.bytes.buffer,
@@ -498,7 +505,7 @@ function captureCurrent(world: World, phase: number): void {
         runtime.stages[phase] = buffer;
     }
     if (size && buffer) {
-        current.upload(buffer, true);
+        current.stageUpload(buffer, runtime.spans[phase]!);
         runtime.ranges[phase * 2] = current.lastUploadOffset;
         runtime.ranges[phase * 2 + 1] = size;
     }
@@ -508,6 +515,7 @@ function copyPhase(
     encoder: GPUCommandEncoder | undefined,
     phase: number,
     discontinuities?: Uint32Array,
+    mirror = false,
 ): boolean {
     const runtime = world.resource(GlobalTransformHistory);
     const offset = runtime.ranges[phase * 2],
@@ -516,15 +524,32 @@ function copyPhase(
         throw new Error(
             `GlobalTransform history phase ${phase} has ${size} bytes but no staging buffer`,
         );
-    if (size)
-        (encoder ?? world.frameEncoder()!).copyBufferToBuffer(
-            runtime.stages[phase]!,
-            0,
-            runtime.current!.buffer,
-            offset,
-            size,
-        );
+    if (size) {
+        const spans = runtime.spans[phase]!;
+        const commands = encoder ?? world.frameEncoder()!;
+        const stage = runtime.stages[phase]!;
+        for (let i = 0; i < spans.length && spans[i] < offset + size; i += 2) {
+            const start = spans[i],
+                bytes = spans[i + 1];
+            commands.copyBufferToBuffer(
+                stage,
+                start - offset,
+                runtime.current!.buffer,
+                start,
+                bytes,
+            );
+            if (mirror)
+                commands.copyBufferToBuffer(
+                    stage,
+                    start - offset,
+                    runtime.previous!.buffer,
+                    start,
+                    bytes,
+                );
+        }
+    }
     if (phase !== 1) return size > 0;
+    if (mirror) return false;
     if (runtime.historyDiscarded) {
         (encoder ?? world.frameEncoder()!).copyBufferToBuffer(
             runtime.current!.buffer,
@@ -639,7 +664,10 @@ export function prepareGlobalTransformFrame(world: World, encoder?: GPUCommandEn
             historyNeedsPromotion = false;
         }
     }
-    if (copyPhase(world, encoder, 1, discontinuities)) historyNeedsPromotion = true;
+    // With equal fixed samples, all draw writes snap. Mirror the same spans instead of
+    // issuing a copy per discontinuity and promoting the whole table at the next tick.
+    const mirror = runtime.frameOnly && !historyNeedsPromotion && !runtime.historyDiscarded;
+    if (copyPhase(world, encoder, 1, discontinuities, mirror)) historyNeedsPromotion = true;
     runtime.historyPromotionOnSubmit = historyNeedsPromotion;
     if (encoder === undefined) {
         world.onFrameSubmit(runtime.commitOnSubmit);

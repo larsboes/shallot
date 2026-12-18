@@ -81,6 +81,10 @@ type PresenceBinding = {
     readonly mask: number;
 };
 
+// Bound the number of queue writes even when changed rows alternate with static rows.
+const STAGE_BANDS = 32;
+const MIN_STAGE_GAP = 16 * 1024;
+
 /** World-owned dense slots with stable free-list allocation and one typed record layout.
  * Eids resolve to slots; iteration uses the compact active-row list. CPU-backed tables
  * upload the range spanning changed records, or nothing when unchanged. Buffer growth
@@ -103,6 +107,8 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
     private _view: DataView | undefined;
     private _dirtyFirst = Number.POSITIVE_INFINITY;
     private _dirtyLast = -1;
+    private _bandRows = 0;
+    private _bands?: Uint32Array;
     private _buffer!: GPUBuffer;
     private _typed!: TgpuBuffer<d.AnyWgslData>;
     private _disposed = false;
@@ -308,6 +314,7 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
         if (count === 0) return;
         this.reserveSlots(firstRow + count);
         const last = firstRow + count - 1;
+        this._bandRows = 0;
         this._dirtyFirst = Math.min(this._dirtyFirst, firstRow);
         this._dirtyLast = Math.max(this._dirtyLast, last);
         if (this._rowObservers.length)
@@ -590,8 +597,14 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
     }
 
     /** Gather changed component records without choosing their upload target. @internal */
-    prepareUpload(): void {
+    prepareUpload(trackBands = false): void {
         if (this._disposed) return;
+        // A second gather or explicit markRange must carry earlier writes, including gaps.
+        this._bandRows = 0;
+        if (trackBands && !this.pendingUploadSize) {
+            this._bandRows = Math.ceil(this.highWater / STAGE_BANDS);
+            (this._bands ??= new Uint32Array(STAGE_BANDS * 2)).fill(0);
+        }
         this._uploadPreparation?.(this._world);
         this.fillBoundFields();
         this._boundFieldsPrepared = true;
@@ -611,6 +624,22 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
 
     /** Gather marked records and upload their range; an engine producer may stage it for the frame. */
     upload(destination: GPUBuffer = this._buffer, packedRange = false): void {
+        this.flush(destination, packedRange);
+    }
+
+    /** @internal Allocate offset/size pairs once per reusable staging buffer. */
+    static stageRanges(): Uint32Array {
+        return new Uint32Array(STAGE_BANDS * 2);
+    }
+
+    /** @internal Stage records and return byte offset/size pairs for the matching copies.
+     * Each range is relative to the table. The stage starts at lastUploadOffset. */
+    stageUpload(destination: GPUBuffer, ranges: Uint32Array): void {
+        if (ranges.length < STAGE_BANDS * 2) throw new RangeError("Staging range array too small");
+        this.flush(destination, true, ranges);
+    }
+
+    private flush(destination: GPUBuffer, packedRange: boolean, ranges?: Uint32Array): void {
         if (this._disposed) return;
         this._lastUploadOffset = 0;
         this._lastUploadSize = 0;
@@ -623,7 +652,9 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
             if (!this._bytes) throw new Error(`GpuTable "${this.name}" is GPU-only`);
             this._lastUploadOffset = this._dirtyFirst * this.rowBytes;
             this._lastUploadSize = (this._dirtyLast - this._dirtyFirst + 1) * this.rowBytes;
-            if (packedRange) {
+            if (ranges) {
+                this.writeRanges(destination, ranges);
+            } else if (packedRange) {
                 this._world.gpu.device.queue.writeBuffer(
                     destination,
                     0,
@@ -654,6 +685,55 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
         const rows = this._rowSource ?? this;
         rows.uploadMap();
         rows.uploadActiveRows();
+    }
+
+    private writeRanges(destination: GPUBuffer, ranges: Uint32Array): void {
+        const first = this._lastUploadOffset;
+        const end = first + this._lastUploadSize;
+        let count = 0;
+        if (this._bandRows && this._lastUploadSize > MIN_STAGE_GAP) {
+            const bands = this._bands!;
+            for (let i = 0; i < bands.length; i += 2) {
+                if (!bands[i + 1]) continue;
+                const start = bands[i] * this.rowBytes;
+                if (!count || start - ranges[count - 1] >= MIN_STAGE_GAP) {
+                    ranges[count] = start;
+                    count += 2;
+                }
+                ranges[count - 1] = bands[i + 1] * this.rowBytes;
+            }
+        }
+        if (!count) {
+            ranges[0] = first;
+            ranges[1] = end;
+            count = 2;
+        }
+        for (let i = 0; i < count; i += 2) {
+            const offset = ranges[i];
+            const size = ranges[i + 1] - offset;
+            this._world.gpu.device.queue.writeBuffer(
+                destination,
+                offset - first,
+                this._bytes!.buffer,
+                offset,
+                size,
+            );
+            ranges[i + 1] = size;
+        }
+        // The end offset terminates a short list without clearing last frame's unused pairs.
+        if (count < ranges.length) ranges[count] = end;
+    }
+
+    private markChanged(row: number): void {
+        this._dirtyFirst = Math.min(this._dirtyFirst, row);
+        this._dirtyLast = Math.max(this._dirtyLast, row);
+        if (this._bandRows) {
+            const i = Math.min(STAGE_BANDS - 1, Math.floor(row / this._bandRows)) * 2;
+            const bands = this._bands!;
+            bands[i] = bands[i + 1] ? Math.min(bands[i], row) : row;
+            bands[i + 1] = Math.max(bands[i + 1], row + 1);
+        }
+        this.notifyRow(row, true);
     }
 
     /** Release this table's resources. */
@@ -752,9 +832,7 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
                         );
                 }
             }
-            this._dirtyFirst = Math.min(this._dirtyFirst, row);
-            this._dirtyLast = Math.max(this._dirtyLast, row);
-            this.notifyRow(row, true);
+            this.markChanged(row);
         }
     }
 
@@ -801,9 +879,7 @@ export class GpuTable<T extends d.AnyWgslData = d.AnyWgslData> {
                                 changed = true;
                         }
                         if (changed) {
-                            this._dirtyFirst = Math.min(this._dirtyFirst, row);
-                            this._dirtyLast = Math.max(this._dirtyLast, row);
-                            this.notifyRow(row, true);
+                            this.markChanged(row);
                         }
                     }
                 }

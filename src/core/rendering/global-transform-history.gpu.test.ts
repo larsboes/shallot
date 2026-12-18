@@ -480,3 +480,56 @@ test("public exact ticks submit growth copies and retain interpolation, teleport
         await disposeGpuApps([app]);
     }
 });
+
+configs.push({ defaults: false, plugins: [RenderingPlugin] });
+test("distant frame writes skip static rows without erasing a fixed sample between them", async () => {
+    const app = subjects()[9];
+    const { world } = app;
+    try {
+        attachTestCamera(world);
+        const ids = Array.from({ length: 2049 }, (_, index) => {
+            const eid = world.create();
+            world.add(eid, Transform, { translation: [index, 0, 0, 0] });
+            return eid;
+        });
+        const table = globalTransformTable(world);
+        const history = world.resource(TransformRuntime);
+        const x = world.storage(Transform).translation.x;
+        const first = ids[3],
+            middle = ids[1024],
+            last = ids[2048];
+        let value = 0;
+        world.addSystem({
+            update() {
+                x.set(first, ++value);
+                x.set(last, -value);
+            },
+        });
+        const read = async () => {
+            const words = new Float32Array(
+                (await probeBuffer(world, table.buffer, { size: table.buffer.size })).bytes,
+            );
+            return [first, middle, last].map((eid) => words[table.rowIndex(eid) * 12]);
+        };
+        world.step(Time.FIXED_DT);
+        world.step(Time.FIXED_DT);
+        expect(await read()).toEqual([2, 1024, -2]);
+        expect(history.historyNeedsPromotion).toBe(false);
+        const spans = history.spans[1];
+        expect(spans[1] + spans[3]).toBe(2 * table.rowBytes);
+        world.addSystem({
+            group: "fixed",
+            update() {
+                x.set(middle, 2048);
+            },
+        });
+        world.step(Time.FIXED_DT * 1.25);
+        expect(await read()).toEqual([3, 1280, -3]);
+        world.step(Time.FIXED_DT * 0.25);
+        expect(await read()).toEqual([4, 1536, -4]);
+        world.step(Time.FIXED_DT);
+        expect(await read()).toEqual([5, 2048, -5]);
+    } finally {
+        await disposeGpuApps([app]);
+    }
+});

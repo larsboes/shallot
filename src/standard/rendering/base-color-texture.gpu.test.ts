@@ -162,3 +162,65 @@ test("a material's image that lands after warm rebinds its unchanged draw on the
     world.step(0);
     expect(center((await captureTexture(world, camera)).rgba)).toEqual([0, 0, 255, 255]);
 });
+
+test("adjacent meshes share one image lookup per material row and refresh after texture replacement", async () => {
+    const { world } = subjects()[0];
+    const textures = world.resource(imageTextures).textures[0];
+    const id = registerImage(world, new Blob([new Uint8Array(0)], { type: "image/png" }));
+    const material = world
+        .resource(Materials)
+        .add(StandardMaterial({ baseColorTexture: id, unlit: true }));
+    world.remove(eid, MeshMaterial);
+    world.add(eid, MeshMaterial, material);
+    world.storage(Transform).translation.x.set(eid, -2);
+    const peer = world.create();
+    const mesh = world.resource(Meshes).add({
+        name: "peer-quad",
+        vertices: new Float32Array([
+            0, -2, 0, 0, 0, 0, 1, 0, 4, -2, 0, 1, 0, 0, 1, 0, 4, 2, 0, 1, 0, 0, 1, 1, 0, 2, 0, 0, 0,
+            0, 1, 1,
+        ]),
+        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    });
+    world.add(peer, Transform);
+    world.add(peer, MeshInstance, { mesh });
+    world.add(peer, MeshMaterial, material);
+    let reads = 0;
+    let live = image;
+    Object.defineProperty(textures, id, {
+        configurable: true,
+        get() {
+            reads++;
+            return live;
+        },
+    });
+    try {
+        world.step(0);
+        world.step(0);
+        reads = 0;
+        world.step(0);
+        expect(reads).toBe(1);
+        live = world.gpu.device.createTexture({
+            size: [1, 1, 1],
+            format: "rgba8unorm-srgb",
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+        world.own(live);
+        world.gpu.device.queue.writeTexture(
+            { texture: live },
+            new Uint8Array([0, 0, 255, 255]),
+            {},
+            [1, 1, 1],
+        );
+        world.step(0);
+        const { rgba } = await captureTexture(world, camera);
+        for (const x of [9, 22]) {
+            const start = (16 * 32 + x) * 4;
+            expect(Array.from(rgba.subarray(start, start + 4))).toEqual([0, 0, 255, 255]);
+        }
+    } finally {
+        Object.defineProperty(textures, id, { configurable: true, writable: true, value: live });
+        world.destroy(peer);
+        world.storage(Transform).translation.x.set(eid, 0);
+    }
+});

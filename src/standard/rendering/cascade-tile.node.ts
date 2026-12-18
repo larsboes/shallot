@@ -15,6 +15,7 @@ import {
     DebandDither,
     DepthPrepass,
     DirectionalLight,
+    Views,
 } from "../../core/rendering";
 import { Transform } from "../../core/transform";
 import { lookAtRotation, type World } from "../../engine";
@@ -24,6 +25,7 @@ import { StandardRenderingPlugin } from "./index";
 import { Materials, MeshMaterial, StandardMaterial } from "./material";
 import { MeshRenderPlugin } from "./mesh-render";
 import {
+    cascadeComboEids,
     cascadeCount,
     cascadeMeta,
     cascadeRecvVP,
@@ -158,6 +160,36 @@ function build(size: number) {
         },
     });
 }
+
+test("main-view culling narrows the caster footprint without changing the shadow grid or pixels", async () => {
+    const app = await build(1024);
+    const { world } = app;
+    try {
+        const { camera } = scene(world, 3, true);
+        world.step(0);
+        world.step(0);
+        const reference = (await captureTexture(world, camera)).rgba;
+        const projection = cascadeRecvVP(world).slice();
+        const sizes = () => cascadeComboEids(world).map((id) => world.storage(Camera).size.get(id));
+        const full = sizes();
+        const settings = world.resource(DirectionalLightShadowMap);
+        settings.cullToMainView = true;
+        world.step(0);
+        expect(sizes().some((size, i) => size < full[i])).toBe(true);
+        expect(
+            cascadeComboEids(world).some((id) => world.resource(Views).get(id)!.aspect !== 1),
+        ).toBe(true);
+        expect(cascadeRecvVP(world)).toEqual(projection);
+        expect((await captureTexture(world, camera)).rgba).toEqual(reference);
+        settings.cullToMainView = false;
+        world.step(0);
+        expect(sizes()).toEqual(full);
+        for (const id of cascadeComboEids(world))
+            expect(world.resource(Views).get(id)!.aspect).toBe(1);
+    } finally {
+        app.dispose();
+    }
+});
 
 for (const [size0, cascades0, size1, cascades1] of [
     [2048, 1, 2048, 4],

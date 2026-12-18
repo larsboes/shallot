@@ -161,6 +161,7 @@ interface StandardRendererState {
     normalReadLayers: number;
     frameDrawPairs: (FrameDraw | null)[];
     framePairCount: number;
+    sharedMaterial?: MaterialGroupEntry;
     resolveCapacity: number;
     resolveMeshCount: number;
     resolveDrawCallback: ((draw: Draw) => void) | undefined;
@@ -339,10 +340,13 @@ type FrameDraw = { draw: Draw; r: Recorded };
  * Missing/stale compiled pipelines are compiled synchronously, not silently skipped.
  */
 function record(world: World, draw: Draw, capacity: number): FrameDraw | null {
+    const state = world.resource(standardRendererStateKey);
+    const previous = state.sharedMaterial;
+    state.sharedMaterial = undefined;
     const typeId = draw.material.type;
     const type = world.resource(MaterialTypes).types[typeId!];
     if (!type) return warnSkip(world, draw.name, `material type ${typeId} is not registered`);
-    return recordMaterial(world, draw, type, capacity);
+    return recordMaterial(world, draw, type, capacity, previous);
 }
 
 // Resolve a live resource, or return undefined when it is missing.
@@ -439,6 +443,7 @@ function sameResources(
     cascadeList: GPUBuffer | null,
     row: number,
     typeId: number,
+    previous?: MaterialGroupEntry,
 ): boolean {
     const res = g.resources;
     if (
@@ -451,6 +456,18 @@ function sameResources(
     const override = mesh.bindings as Record<string, BindResource> | undefined;
     const bindings = g.owner.bindings?.(world);
     const producer = g.producer;
+    // The preceding draw validated the same layout and row in this resolution pass.
+    // Attributes still belong to each mesh. Producers and custom bindings always resolve live.
+    const shared =
+        previous?.owner === g.owner &&
+        previous.layout === g.layout &&
+        previous.item.draw.material.type === typeId &&
+        previous.item.draw.material.material === row &&
+        !producer &&
+        !override &&
+        !g.owner.bindings
+            ? previous.resources
+            : undefined;
     let k = 4;
     for (let i = 0; i < g.names.length; i++, k++) {
         const name = g.names[i];
@@ -461,10 +478,12 @@ function sameResources(
                   ? producer.meshInstances
                   : name in g.owner.layout.attributes
                     ? mesh.attributes?.[name]
-                    : name === "materialParameters"
-                      ? materialSource(world, g.owner).table.typed
-                      : (override?.[name] ??
-                        materialResource(world, name, g.owner, bindings, row, typeId));
+                    : shared
+                      ? shared[k]
+                      : name === "materialParameters"
+                        ? materialSource(world, g.owner).table.typed
+                        : (override?.[name] ??
+                          materialResource(world, name, g.owner, bindings, row, typeId));
         if (live !== res[k]) return false;
     }
     if (pointList && res[k++] !== pointList) return false;
@@ -516,6 +535,7 @@ function recordMaterial(
     draw: Draw,
     surface: MaterialType<any, any, any>,
     capacity: number,
+    previous?: MaterialGroupEntry,
 ): FrameDraw | null {
     const mesh = world.resource(Meshes).get(draw.mesh);
     if (!mesh)
@@ -568,8 +588,11 @@ function recordMaterial(
             cascadeList,
             draw.material.material,
             draw.material.type,
+            previous,
         )
     ) {
+        if (!prev.producer && !mesh.bindings && !surface.bindings)
+            world.resource(standardRendererStateKey).sharedMaterial = prev;
         prev.item.draw = draw;
         prev.item.r.t = t;
         return prev.item;
@@ -680,7 +703,9 @@ function resolveDraws(world: World, capacity: number): void {
     while (state.frameDrawPairs.length < pairCount) state.frameDrawPairs.push(null);
     state.resolveCapacity = capacity;
     state.resolveMeshCount = meshCount;
+    state.sharedMaterial = undefined;
     world.resource(Draws).forEach(state.resolveDrawCallback!);
+    state.sharedMaterial = undefined;
     const types = world.resource(MaterialTypes).types;
     let declared = false;
     for (let i = 0; i < types.length; i++)
