@@ -21,6 +21,8 @@ Every change reads Making a change, Layout, Code and Tests, then the section for
 
 ### Setup
 
+Use the versions in [`.bun-version`](.bun-version) and [`.node-version`](.node-version). The allocation tests launch `node` from `PATH`. A different V8 version can change which allocations survive optimization.
+
 Run `bun install` in the checkout, then:
 
 ```sh
@@ -102,7 +104,7 @@ Layers run from `engine` outward through `core`, `standard` and `extras`. Depend
 - Each app owns its world storage and allocations; disposing one releases its resources, not the device or a sibling's data
 - Builds serialize registration and warm-up; completed apps coexist
 - Components declare fields, not storage or GPU residency
-- Component columns are eid-indexed: even a one-holder component on a high eid costs its row bytes per eid
+- Component columns are eid-indexed: even a one-holder component on a high eid costs its row bytes per eid. [WorldField.ensure](src/engine/ecs/storage.ts) bounds spare capacity for large columns and rounds sparse jumps to dirty words.
 - A live page re-evaluates only a module Vite hot-updates in place, such as one only a Svelte component imports; an edit reaching the entry reloads the page
 - Field changes are frame-scoped: every consuming table reads them at upload before they clear, and later writes reach the next frame. Without a GPU, field marks clear when a tick completes successfully, as after a CPU-only step; a GPU world keeps them for its next frame upload
 - Plugin state lives in `world.resource`, never module globals
@@ -115,7 +117,7 @@ Layers run from `engine` outward through `core`, `standard` and `extras`. Depend
 - Simulation runs fixed 60 Hz ticks from an accumulator, at most four a step, and rendering interpolates by `fixedAlpha`. The rate is one constant; changing it rewrites tick-count tests, tuning and replays
 - Input is sampled once per callback into tick-addressed records, while camera look applies per frame. Fixed systems read tick records, never devices, and an instantaneous action stays latched until a tick consumes it
 - A callback is skipped only while six frames are pending: Chrome's rAF throttle can engage too late to bound queued GPU work, and a web callback cannot block like a native frame-latency cap
-- No callback is skipped for landing early: a skipped refresh shows one image twice
+- By default no callback is skipped for landing early. An optional `shouldStep` policy can skip eligible frames after the first step. The next step includes the skipped time.
 
 ### Transform
 

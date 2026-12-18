@@ -245,8 +245,7 @@ export function itchPush(name: string, result: ButlerResult): number | undefined
 }
 
 export type ItchBuildState =
-    | { done: true; uploadId: number; buildId: number }
-    | { done: false; state: string };
+    { done: true; uploadId: number; buildId: number } | { done: false; state: string };
 
 /** Whether `build` is the channel's processed head; a failed build refuses. `build` undefined waits for any head. */
 export function itchBuildState(channel: ItchChannel | undefined, build?: number): ItchBuildState {

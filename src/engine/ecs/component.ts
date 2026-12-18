@@ -61,12 +61,7 @@ export function isType(value: unknown): value is FieldType {
 
 /** typed-array element backing for component columns. */
 export type TypedArray =
-    | Float32Array
-    | Float64Array
-    | Int32Array
-    | Uint32Array
-    | Uint16Array
-    | Uint8Array;
+    Float32Array | Float64Array | Int32Array | Uint32Array | Uint16Array | Uint8Array;
 
 /**
  * Shared CPU storage metadata; descriptors carry no entity state.

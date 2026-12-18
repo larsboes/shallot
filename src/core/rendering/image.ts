@@ -126,11 +126,7 @@ export type CompressedImageFormats = number;
 
 /** Linear storage format; registration's color role selects its sRGB variant. */
 export type ImageFormat =
-    | "rgba8unorm"
-    | "etc2-rgb8unorm"
-    | "etc2-rgba8unorm"
-    | "bc7-rgba-unorm"
-    | "astc-4x4-unorm";
+    "rgba8unorm" | "etc2-rgb8unorm" | "etc2-rgba8unorm" | "bc7-rgba-unorm" | "astc-4x4-unorm";
 
 /**
  * Tightly packed levels in descending mip order, starting at the native size in pixels.

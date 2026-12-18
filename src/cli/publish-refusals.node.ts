@@ -80,7 +80,7 @@ function fixture(answer: Answer): { project: string; original: string; commands:
         join(provider, "package.json"),
         JSON.stringify({
             name: "wrangler",
-            version: answer.version ?? "4.151.3",
+            version: answer.version ?? "4.175.0",
             bin: { wrangler: "cli.cjs" },
         }),
     );
@@ -162,8 +162,8 @@ for (const [claim, answer, message] of [
     ["an invalid default name refuses", { name: "" }, "Invalid Worker name"],
     [
         "a different installed provider version refuses",
-        { version: "4.151.2" },
-        "requires wrangler 4.151.3",
+        { version: "4.151.3" },
+        "requires wrangler 4.175.0",
     ],
     [
         "a taken Worker never gets a first link",

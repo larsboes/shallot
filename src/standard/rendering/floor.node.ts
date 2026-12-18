@@ -170,7 +170,7 @@ const proof: Plugin = {
     },
 };
 
-test("TypeGPU #3308 still warns for nine total storage buffers with eight per stage", async () => {
+test("nine storage buffers split across stages with eight per stage produce no warnings", async () => {
     const adapter = await gpu.requestAdapter();
     if (!adapter) throw new Error("WebGPU adapter unavailable");
     const device = await adapter.requestDevice();
@@ -211,14 +211,7 @@ test("TypeGPU #3308 still warns for nine total storage buffers with eight per st
             targets: { format: "rgba8unorm" },
         });
         await pipeline.initAsync();
-        expect(
-            warnings.some(
-                (message) =>
-                    message.includes("[webgpu-limits-exceeded]") &&
-                    message.includes("storage buffers (9)"),
-            ),
-            "TypeGPU #3308 is fixed: remove the warning escape in pipelines.ts and this test",
-        ).toBe(true);
+        expect(warnings).toEqual([]);
     } finally {
         spy.mockRestore();
         root.destroy();

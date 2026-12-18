@@ -14,6 +14,14 @@ Remove the deprecated `@dylanebert/shallot-gltf` dependency (`bun remove @dylane
 
 `shallot()` now builds with Vite's `base: "./"` unless your config sets `base`, so the output loads under any path, as itch.io and a subpath host serve it. A game that serves its page at nested routes through the History API sets `base: "/"` in its Vite config to keep root-absolute URLs.
 
+### TypeGPU in this fork
+
+Use TypeGPU `~0.12.12` to count storage buffers per shader stage. The renderer no longer disables or resets the application's warning settings.
+
+### Cloudflare publishing in this fork
+
+If you publish to Cloudflare, run `bun add -d --exact wrangler@4.175.0` in the game project. The CLI requires the exact optional peer in [package.json](package.json). Other targets do not need Wrangler.
+
 ### Fly publish requires a persistent volume
 
 Publish no longer updates a linked Fly app without one 1 GB `shallot_data` volume attached at `/data` in `iad`. Back up any records on the old Machine. To publish to a fresh app, set `shallot.publish.server.app` in `package.json` to an unused name and publish again. Write records under `process.env.SHALLOT_DATA_DIR` and restore any old records separately. Publish does not change or delete the old app.

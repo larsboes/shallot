@@ -9,10 +9,7 @@ import { MeshQuant, packTangent } from "./vertex";
 export type MeshStorage<T extends AnyWgslData> = TgpuBuffer<WgslArray<T>> & StorageFlag;
 export type MeshIndex = MeshStorage<d.U32> & IndexFlag;
 export type MeshBinding =
-    | GPUTexture
-    | GPUSampler
-    | GPUBuffer
-    | (TgpuBuffer<AnyData> & (StorageFlag | UniformFlag));
+    GPUTexture | GPUSampler | GPUBuffer | (TgpuBuffer<AnyData> & (StorageFlag | UniformFlag));
 
 declare const meshHandleBrand: unique symbol;
 

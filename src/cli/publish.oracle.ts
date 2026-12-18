@@ -159,7 +159,7 @@ for (const trial of ["personal", "CI"] as const) {
                     const linked = JSON.parse(readFileSync(path, "utf8"));
                     const link = linked.shallot.publish;
                     expect(link.target).toBe("cloudflare");
-                    expect(linked.devDependencies.wrangler).toBe("4.151.3");
+                    expect(linked.devDependencies.wrangler).toBe("4.175.0");
                     const wrangler = join(project, "node_modules/wrangler/bin/wrangler.js");
                     const whoami = spawnSync("node", [wrangler, "whoami", "--json"], {
                         cwd: project,
@@ -715,7 +715,7 @@ for (const trial of ["personal", "CI"] as const) {
                 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
                 manifest.name = name;
                 manifest.dependencies["@dylanebert/shallot"] = spec;
-                manifest.devDependencies = { ...manifest.devDependencies, wrangler: "4.151.3" };
+                manifest.devDependencies = { ...manifest.devDependencies, wrangler: "4.175.0" };
                 writeFileSync(manifestPath, JSON.stringify(manifest));
                 packedInstall(
                     ["install", "--linker=isolated", "--no-progress"],

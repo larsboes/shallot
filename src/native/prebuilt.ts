@@ -8,12 +8,7 @@ import { normalizePath } from "../project";
 export type PrebuiltMode = "system" | "portable";
 
 export type PrebuiltFetchResult =
-    | "ok"
-    | "not-found"
-    | "offline"
-    | "checksum-mismatch"
-    | "extract-failed"
-    | "cache-error";
+    "ok" | "not-found" | "offline" | "checksum-mismatch" | "extract-failed" | "cache-error";
 
 export interface PrebuiltDecision {
     decision: "prebuilt" | "lazy";

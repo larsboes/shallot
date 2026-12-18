@@ -2,13 +2,7 @@
 export type SplashProfile = "responsive" | "cinematic";
 
 export type PresentationPhase =
-    | "ground"
-    | "grace"
-    | "brand"
-    | "ready"
-    | "exiting"
-    | "error"
-    | "cleaned";
+    "ground" | "grace" | "brand" | "ready" | "exiting" | "error" | "cleaned";
 
 export interface PresentationState {
     readonly profile: SplashProfile;

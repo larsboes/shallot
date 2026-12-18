@@ -6,10 +6,7 @@ import { nativeOutDir } from "../native";
 import { normalizePath } from "../project";
 
 export type PreviewTarget =
-    | { kind: "mac" }
-    | { kind: "linux" }
-    | { kind: "windows" }
-    | { kind: "unknown"; target: string };
+    { kind: "mac" } | { kind: "linux" } | { kind: "windows" } | { kind: "unknown"; target: string };
 
 export function resolvePreviewTarget(target: string): PreviewTarget {
     if (target === "mac") return { kind: "mac" };

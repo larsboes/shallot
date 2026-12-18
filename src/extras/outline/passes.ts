@@ -66,9 +66,7 @@ export const maskLayoutOccludeMultisampled = tgpu.bindGroupLayout({
 });
 
 type MaskLayout =
-    | typeof maskLayoutPlain
-    | typeof maskLayoutOcclude
-    | typeof maskLayoutOccludeMultisampled;
+    typeof maskLayoutPlain | typeof maskLayoutOcclude | typeof maskLayoutOccludeMultisampled;
 
 /**
  * the mask vs, over a specific mask layout (one authored kernel re-emitting per layout). Pulls the
