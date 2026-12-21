@@ -51,14 +51,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
       - name: install dependencies
@@ -103,7 +103,7 @@ jobs:
     env:
       MESA_SHADER_CACHE_MAX_SIZE: 64M
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: capture runner image
         id: runner-image
         if: matrix.os == 'ubuntu-latest'
@@ -113,13 +113,13 @@ jobs:
           echo "cpu=$(grep -m2 -E '^(model name|flags)' /proc/cpuinfo | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       # llvmpipe's compiled shaders, keyed by the CPU's model and flags: Mesa's own key let a cache saved on
       # another model restore on a Xeon 8370C and kill the GPU tier with SIGILL (runs 40706748830, 40734981959).
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: matrix.os == 'ubuntu-latest'
         with:
           path: ~/.cache/mesa_shader_cache
           key: mesa-shaders-${{ steps.runner-image.outputs.image }}-${{ runner.arch }}-${{ steps.runner-image.outputs.cpu }}-gpu-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mesa-shaders-${{ steps.runner-image.outputs.image }}-${{ runner.arch }}-${{ steps.runner-image.outputs.cpu }}-gpu-
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: matrix.os == 'ubuntu-latest'
         id: cache
         with:
@@ -139,7 +139,7 @@ jobs:
             sudo apt-get "${apt_options[@]}" install -y mesa-vulkan-drivers
           fi
           sudo chmod -R a+rX "$apt_cache"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
@@ -172,8 +172,8 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.tier == 'cargo' && inputs.os == 'ubuntu-latest') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
       - name: fetch locked crates
@@ -195,12 +195,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.tier == 'node' && inputs.os == 'windows-latest' && '[{"os":"windows-latest","shard":"1/4"},{"os":"windows-latest","shard":"2/4"},{"os":"windows-latest","shard":"3/4"},{"os":"windows-latest","shard":"4/4"},{"os":"windows-latest","shard":"packed"}]' || github.event_name == 'workflow_dispatch' && inputs.tier == 'node' && format('[{{"os":"{0}","shard":"1/3"}},{{"os":"{0}","shard":"2/3"}},{{"os":"{0}","shard":"3/3"}}]', inputs.os) || '[{"os":"macos-15","shard":"1/3"},{"os":"macos-15","shard":"2/3"},{"os":"macos-15","shard":"3/3"},{"os":"ubuntu-latest","shard":"1/3"},{"os":"ubuntu-latest","shard":"2/3"},{"os":"ubuntu-latest","shard":"3/3"},{"os":"windows-latest","shard":"1/4"},{"os":"windows-latest","shard":"2/4"},{"os":"windows-latest","shard":"3/4"},{"os":"windows-latest","shard":"4/4"},{"os":"windows-latest","shard":"packed"}]') }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: capture runner image
         id: runner-image
         if: matrix.os == 'ubuntu-latest'
         run: echo "image=${ImageOS:?GitHub-hosted runner must set ImageOS}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: matrix.os == 'ubuntu-latest'
         id: cache
         with:
@@ -220,19 +220,19 @@ jobs:
             sudo apt-get "${apt_options[@]}" install -y mesa-vulkan-drivers
           fi
           sudo chmod -R a+rX "$apt_cache"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
       - name: fetch locked crates
         run: cargo fetch --locked
       - run: bun install --frozen-lockfile
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: examples/gltf/public/assets
           key: gltf-assets-${{ hashFiles('examples/gltf/assets.json') }}
@@ -313,11 +313,11 @@ jobs:
       matrix:
         shard: [1/3, 2/3, 3/3]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: capture runner image
         id: runner-image
         run: echo "image=${ImageOS:?GitHub-hosted runner must set ImageOS}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: cache
         with:
           path: ~/.cache/mesa-apt
@@ -335,13 +335,13 @@ jobs:
             sudo apt-get "${apt_options[@]}" install -y mesa-vulkan-drivers
           fi
           sudo chmod -R a+rX "$apt_cache"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile
@@ -383,11 +383,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
       - name: install checkout dependencies
@@ -395,7 +395,7 @@ jobs:
       - name: native toolchain identity
         id: native-toolchain
         run: echo "rustc=$(rustc --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: native-cache
         with:
           path: |
@@ -421,7 +421,7 @@ jobs:
           /usr/bin/time -p bun scripts/native-smoke.ts "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/native-runtime-pair/logs/driver.log"
       - name: retain Linux native smoke logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-native-smoke-logs
           path: ${{ runner.temp }}/native-runtime-pair/logs
@@ -435,11 +435,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
       - name: install checkout dependencies
@@ -454,7 +454,7 @@ jobs:
           /usr/bin/time -p bun scripts/native-smoke.ts --portable-only --consumer "$RUNNER_TEMP/native-runtime-pair/consumer" --logs "$RUNNER_TEMP/native-runtime-pair/logs" 2>&1 | tee "$RUNNER_TEMP/native-runtime-pair/logs/driver.log"
       - name: retain Mac native smoke logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-native-smoke-logs
           path: ${{ runner.temp }}/native-runtime-pair/logs
@@ -468,11 +468,11 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           rustflags: ""
       - name: install checkout dependencies
@@ -494,7 +494,7 @@ jobs:
           exit $LASTEXITCODE
       - name: retain Windows native smoke logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-native-smoke-logs
           path: ${{ runner.temp }}/native-runtime-pair/logs
@@ -512,12 +512,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.tier == 'browser' && (inputs.os == 'macos-15' || inputs.os == 'macos-26') && format('[{{"os":"{0}","shard":"1/1"}}]', inputs.os) || github.event_name == 'workflow_dispatch' && inputs.tier == 'browser' && format('[{{"os":"{0}","shard":"1/2"}},{{"os":"{0}","shard":"2/2"}}]', inputs.os) || '[{"os":"macos-15","shard":"1/1"},{"os":"ubuntu-latest","shard":"1/2"},{"os":"ubuntu-latest","shard":"2/2"},{"os":"windows-latest","shard":"1/2"},{"os":"windows-latest","shard":"2/2"}]') }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: capture runner image
         id: runner-image
         if: matrix.os == 'ubuntu-latest'
         run: echo "image=${ImageOS:?GitHub-hosted runner must set ImageOS}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: matrix.os == 'ubuntu-latest'
         id: cache
         with:
@@ -537,16 +537,16 @@ jobs:
             sudo apt-get "${apt_options[@]}" install -y mesa-vulkan-drivers
           fi
           sudo chmod -R a+rX "$apt_cache"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile
       - name: install Playwright Chromium and WebKit
         run: bunx playwright install --with-deps chromium webkit
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: examples/gltf/public/assets
           key: gltf-assets-${{ hashFiles('examples/gltf/assets.json') }}
@@ -557,7 +557,7 @@ jobs:
         run: time -p sh scripts/browser.sh --shard ${{ matrix.shard }}
       - name: upload browser results
         if: ${{ !cancelled() && (failure() || steps.browser.outputs.flaky == 'true') }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-results-${{ matrix.os }}-${{ strategy.job-index }}
           path: |
